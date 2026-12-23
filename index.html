@@ -295,12 +295,49 @@
     const APPS_SCRIPT_URL ="https://script.google.com/macros/s/AKfycbyuybZcOYErgEJthO4yByfVGMEckodtjE8Abm2DWgYls2YXwjjcUyn3K3ReThqHlPYk/exec";
     const STORAGE_KEY = 'kerikura_client_official_v2';
 
-    const STATUS_STEPS = [
+    const DELIVERY_STEPS = [
       { key: 'Confirmado', icon: 'check-circle-2', desc: 'Recibimos tu pedido en la tanda de esta semana.' },
       { key: 'En proceso', icon: 'flame', desc: '¡Horneando y armando tu empaque Ke Rikura!' },
-      { key: 'En entrega', icon: 'bike', desc: 'Tu pedido salió en camino o está listo para retiro.' },
-      { key: 'Entregado', icon: 'party-popper', desc: '¡Disfruta tus Ke Rikura! Gracias por el apoyo.' }
+      { key: 'En camino', icon: 'bike', desc: 'Tu pedido salió en camino hacia tu dirección o zona.' },
+      { key: 'Entregado', icon: 'party-popper', desc: '¡Pedido entregado! Disfruta tus Ke Rikura.' }
     ];
+
+    const RETIRO_STEPS = [
+      { key: 'En proceso', icon: 'check-circle-2', desc: 'Recibimos tu pedido y ya está en la tanda de esta semana.' },
+      { key: 'Horneado', icon: 'flame', desc: '¡Tus Ke Rikura ya salieron del horno y se están empacando!' },
+      { key: 'Listo para retirar', icon: 'package-check', desc: '¡Tu pedido está listo! Pasa por el punto de retiro.' },
+      { key: 'Entregado', icon: 'party-popper', desc: '¡Pedido retirado! Gracias por apoyar a Ke Rikura.' }
+    ];
+
+    function isDeliveryMethod(method) {
+      const m = String(method || '').toLowerCase();
+      return m.includes('delivery') || m.includes('domicilio') || m.includes('zona') || m.includes('envio') || m.includes('envío');
+    }
+
+    function getStatusStepsForOrder(order) {
+      return isDeliveryMethod(order && order.method) ? DELIVERY_STEPS : RETIRO_STEPS;
+    }
+
+    function normalizeText(val) {
+      return String(val || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+    }
+
+    function mapStatusToIndex(rawStatus) {
+      const s = normalizeText(rawStatus);
+      if (!s) return 0;
+      if (s.includes('entregad') || s.includes('retirad') || s.includes('complet')) return 3;
+      if (s.includes('camino') || s.includes('entrega') || s.includes('listo') || s.includes('retirar')) return 2;
+      if (s.includes('horne') || s.includes('proceso') || s.includes('producc') || s.includes('prepar')) return 1;
+      return 0;
+    }
+
+    let trackingPollTimer = null;
+    let lastSyncMessage = '';
+    let isSyncingOrder = false;
 
     const PRODUCTS = [
       {
@@ -486,6 +523,13 @@
         tabOrderBtn.className = 'flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-bold transition bg-[#D62828] text-white shadow-sm';
         tabMenuBtn.className = 'flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-bold transition text-[#2C1816]/80';
         renderOrderTracking();
+        if (state.currentOrderCode && state.currentOrderCode !== 'KR-2026') {
+          fetchOrderStatus(state.currentOrderCode, true);
+        }
+        startTrackingPolling();
+      }
+      if (tab === 'menu') {
+        stopTrackingPolling();
       }
       updateFloatingBar();
       lucide.createIcons();
@@ -655,27 +699,38 @@
         return;
       }
 
-      const idx = Math.max(0, Math.min(3, order.statusIndex || 0));
-      const pct = (idx / 3) * 100;
-      const currentStep = STATUS_STEPS[idx];
+      const steps = getStatusStepsForOrder(order);
+      const isDelivery = isDeliveryMethod(order.method);
+      const idx = Math.max(0, Math.min(steps.length - 1, order.statusIndex || 0));
+      const pct = (idx / (steps.length - 1)) * 100;
+      const currentStep = steps[idx];
 
       container.innerHTML = `
         <div class="bg-[#FAF9F6] rounded-3xl p-5 sm:p-6 court-frame shadow-sm space-y-5">
           <!-- Header -->
           <div class="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#2C1816]/10">
             <div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="font-display text-2xl font-bold tracking-wide text-[#D62828]">${order.code}</span>
                 <button id="copyCodeBtn" type="button" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FCBF49]/35 hover:bg-[#FCBF49]/55 text-[#2C1816]">
                   Copiar
                 </button>
+                <span class="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${isDelivery ? 'bg-[#F77F00]/20 text-[#9c4c00]' : 'bg-[#2D6A4F]/15 text-[#2D6A4F]'}">
+                  ${isDelivery ? 'Delivery' : 'Retiro en punto'}
+                </span>
               </div>
               <p class="text-xs text-[#2C1816]/75 mt-0.5">${order.customer} · ${order.createdAt}</p>
             </div>
-            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-[#2D6A4F] text-white">
-              <i data-lucide="${currentStep.icon}" class="w-3.5 h-3.5"></i>
-              ${currentStep.key}
-            </span>
+            <div class="flex flex-col items-end gap-1.5">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-[#2D6A4F] text-white">
+                <i data-lucide="${currentStep.icon}" class="w-3.5 h-3.5"></i>
+                ${currentStep.key}
+              </span>
+              <button id="refreshStatusBtn" type="button" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#2C1816]/70 hover:text-[#D62828] transition ${isSyncingOrder ? 'opacity-60' : ''}">
+                <i data-lucide="refresh-cw" class="w-3 h-3 ${isSyncingOrder ? 'animate-spin' : ''}"></i>
+                ${isSyncingOrder ? 'Actualizando...' : 'Actualizar estado'}
+              </button>
+            </div>
           </div>
 
           <!-- Progress Bar -->
@@ -685,12 +740,12 @@
                 <div class="step-line h-full bg-gradient-to-r from-[#FCBF49] via-[#F77F00] to-[#2D6A4F] rounded-full" style="width: ${pct}%"></div>
               </div>
               <div class="grid grid-cols-4 gap-1 mt-3">
-                ${STATUS_STEPS.map((s, i) => {
+                ${steps.map((s, i) => {
                   const done = i <= idx;
                   const active = i === idx;
                   return `
                     <div class="flex flex-col items-center text-center">
-                      <div class="w-9 h-9 rounded-full flex items-center justify-center mb-1.5 transition ${done ? (i === 3 ? 'bg-[#2D6A4F] text-white shadow-sm' : 'bg-[#D62828] text-white shadow-sm') : 'bg-[#2C1816]/10 text-[#2C1816]/45'} ${active ? 'ring-4 ring-[#FCBF49]/55' : ''}">
+                      <div class="w-9 h-9 rounded-full flex items-center justify-center mb-1.5 transition ${done ? (i === steps.length - 1 ? 'bg-[#2D6A4F] text-white shadow-sm' : 'bg-[#D62828] text-white shadow-sm') : 'bg-[#2C1816]/10 text-[#2C1816]/45'} ${active ? 'ring-4 ring-[#FCBF49]/55' : ''}">
                         <i data-lucide="${s.icon}" class="w-4 h-4"></i>
                       </div>
                       <span class="text-[11px] leading-tight font-bold ${done ? 'text-[#2C1816]' : 'text-[#2C1816]/45'}">${s.key}</span>
@@ -700,22 +755,9 @@
               </div>
             </div>
 
-            <div class="rounded-2xl bg-[#FFF8E7] p-3.5 border border-[#FCBF49]/60 text-center">
+            <div class="rounded-2xl bg-[#FFF8E7] p-3.5 border border-[#FCBF49]/60 text-center space-y-1">
               <p class="text-xs font-bold text-[#2C1816]">${currentStep.desc}</p>
-            </div>
-          </div>
-
-          <!-- Demo Switcher -->
-          <div class="rounded-2xl bg-[#FFF8E7] border-2 border-dashed border-[#F77F00]/60 p-3.5">
-            <div class="text-[10px] font-extrabold uppercase tracking-wider text-[#D62828] mb-2">
-              Vista previa · Simular avance (en producción cambia desde tu app de dueño)
-            </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              ${STATUS_STEPS.map((s, i) => `
-                <button data-demo-step="${i}" type="button" class="px-2 py-1.5 rounded-xl text-[11px] font-bold transition ${i === idx ? 'bg-[#2C1816] text-[#FFF8E7]' : 'bg-[#FAF9F6] text-[#2C1816] border border-[#2C1816]/15'}">
-                  ${s.key}
-                </button>
-              `).join('')}
+              ${lastSyncMessage ? `<p class="text-[10px] text-[#2C1816]/60 font-semibold">${lastSyncMessage}</p>` : ''}
             </div>
           </div>
 
@@ -754,16 +796,86 @@
         });
       }
 
-      container.querySelectorAll('[data-demo-step]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          order.statusIndex = Number(btn.getAttribute('data-demo-step'));
-          state.orders[order.code] = order;
-          saveState();
-          renderOrderTracking();
+      const refreshBtn = document.getElementById('refreshStatusBtn');
+      if (refreshBtn) {
+        refreshBtn.addEventListener('click', () => {
+          fetchOrderStatus(order.code, false);
         });
-      });
+      }
 
       lucide.createIcons();
+    }
+
+    function fetchOrderStatus(rawCode, silent) {
+      const val = String(rawCode || '').trim().toUpperCase();
+      if (!val || !APPS_SCRIPT_URL) return;
+      if (isSyncingOrder) return;
+      isSyncingOrder = true;
+      if (!silent && state.activeTab === 'order') renderOrderTracking();
+
+      const sep = APPS_SCRIPT_URL.includes('?') ? '&' : '?';
+      const url = APPS_SCRIPT_URL + sep + 'action=consultar_pedido&codigo=' + encodeURIComponent(val) + '&_ts=' + Date.now();
+
+      fetch(url, { cache: 'no-store' })
+        .then(r => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        })
+        .then(text => {
+          const data = JSON.parse(text);
+          const p = data && data.ok ? (data.pedido || data.order || null) : null;
+          if (p) {
+            const rawStatus = p.status || p.estado || p.Estado || '';
+            const method = p.method || p.metodo || p.entrega || (state.orders[val] && state.orders[val].method) || 'Retiro';
+            const mappedIdx = mapStatusToIndex(rawStatus);
+            const codeKey = String(p.code || p.codigo || val).trim().toUpperCase();
+            state.orders[codeKey] = {
+              code: codeKey,
+              customer: p.customer || p.cliente || (state.orders[val] && state.orders[val].customer) || 'Cliente',
+              phone: p.phone || p.telefono || (state.orders[val] && state.orders[val].phone) || '',
+              method,
+              zone: p.zone || p.zona || p.direccion || (state.orders[val] && state.orders[val].zone) || '',
+              note: p.note || p.nota || (state.orders[val] && state.orders[val].note) || '',
+              statusIndex: mappedIdx,
+              rawStatus: rawStatus,
+              createdAt: p.createdAt || p.fecha || (state.orders[val] && state.orders[val].createdAt) || '',
+              items: Array.isArray(p.items) ? p.items : (state.orders[val] ? state.orders[val].items : []),
+              totalUsd: Number(p.totalUsd ?? p.total ?? (state.orders[val] ? state.orders[val].totalUsd : 0)) || 0
+            };
+            state.currentOrderCode = codeKey;
+            const nowStr = new Date().toLocaleTimeString('es-VE', { hour: 'numeric', minute: '2-digit' });
+            lastSyncMessage = 'Actualizado en vivo · ' + nowStr;
+            saveState();
+            if (!silent) showToast('Estado actualizado');
+          } else {
+            lastSyncMessage = 'Sin respuesta del servidor para este código';
+            if (!silent) showToast('No se encontró actualización en Sheets');
+          }
+        })
+        .catch(() => {
+          lastSyncMessage = 'No se pudo conectar con Google Sheets (revisa la URL del script)';
+          if (!silent) showToast('Sin conexión con Google Sheets');
+        })
+        .finally(() => {
+          isSyncingOrder = false;
+          if (state.activeTab === 'order') renderOrderTracking();
+        });
+    }
+
+    function startTrackingPolling() {
+      stopTrackingPolling();
+      trackingPollTimer = setInterval(() => {
+        if (state.activeTab === 'order' && !document.hidden && state.currentOrderCode && state.currentOrderCode !== 'KR-2026') {
+          fetchOrderStatus(state.currentOrderCode, true);
+        }
+      }, 20000);
+    }
+
+    function stopTrackingPolling() {
+      if (trackingPollTimer) {
+        clearInterval(trackingPollTimer);
+        trackingPollTimer = null;
+      }
     }
 
     function fallbackCopy(text) {
@@ -900,31 +1012,9 @@
         const val = document.getElementById('lookupInput').value.trim().toUpperCase();
         if (!val) return;
         state.currentOrderCode = val;
+        lastSyncMessage = '';
         renderOrderTracking();
-        if (APPS_SCRIPT_URL) {
-          fetch(APPS_SCRIPT_URL + '?action=consultar_pedido&codigo=' + encodeURIComponent(val))
-            .then(r => r.json())
-            .then(data => {
-              if (data && data.ok && data.pedido) {
-                const statusMap = { 'Confirmado': 0, 'En proceso': 1, 'En entrega': 2, 'Entregado': 3 };
-                state.orders[val] = {
-                  code: data.pedido.code,
-                  customer: data.pedido.customer,
-                  phone: data.pedido.phone,
-                  method: data.pedido.method,
-                  zone: data.pedido.zone,
-                  note: data.pedido.note,
-                  statusIndex: statusMap[data.pedido.status] ?? 0,
-                  createdAt: data.pedido.createdAt,
-                  items: data.pedido.items || [],
-                  totalUsd: Number(data.pedido.totalUsd) || 0
-                };
-                saveState();
-                renderOrderTracking();
-              }
-            })
-            .catch(() => {});
-        }
+        fetchOrderStatus(val, false);
       });
 
       document.getElementById('lookupInput').addEventListener('keydown', (e) => {
@@ -942,6 +1032,12 @@
 
       lucide.createIcons();
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && state.activeTab === 'order' && state.currentOrderCode && state.currentOrderCode !== 'KR-2026') {
+        fetchOrderStatus(state.currentOrderCode, true);
+      }
+    });
 
     window.addEventListener('DOMContentLoaded', init);
   </script>
