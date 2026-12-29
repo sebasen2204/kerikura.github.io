@@ -248,9 +248,41 @@
             <input id="deliveryZone" type="text" placeholder="Ej: Residencias / Cancha / Edificio..." class="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#D62828]" />
           </div>
 
+          <div class="rounded-2xl border border-[#2D6A4F]/25 bg-[#2D6A4F]/5 p-3.5 space-y-3">
+            <div>
+              <label for="paymentMethod" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Reportar pago *</label>
+              <select id="paymentMethod" required class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D6A4F]">
+                <option value="Pago Móvil">Ya pagué · Pago Móvil</option>
+                <option value="Efectivo USD">Ya pagué / pagaré en efectivo USD</option>
+                <option value="Zelle">Ya pagué · Zelle</option>
+                <option value="Mixto">Ya pagué · Mixto</option>
+                <option value="Pagar al entregar">Pagaré al entregar</option>
+              </select>
+              <p class="text-[11px] text-[#2C1816]/65 mt-1">Queda como <strong>reportado por verificar</strong>; Ke Rikura confirma el pago.</p>
+            </div>
+            <div id="paymentFields" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="paymentReference" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Referencia *</label>
+                <input id="paymentReference" type="text" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="Últimos dígitos o referencia" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D6A4F]" />
+              </div>
+              <div>
+                <label for="paymentAmount" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1"><span id="paymentAmountLabel">Monto pagado (Bs) *</span></label>
+                <input id="paymentAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D6A4F]" />
+              </div>
+              <div id="paymentBankWrap">
+                <label for="paymentBank" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Banco emisor *</label>
+                <input id="paymentBank" type="text" maxlength="40" placeholder="Ej: Banesco, Mercantil..." class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D6A4F]" />
+              </div>
+              <div id="paymentPhoneWrap">
+                <label for="paymentPhone" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Teléfono emisor *</label>
+                <input id="paymentPhone" type="tel" maxlength="16" placeholder="Ej: 0414-0000000" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D6A4F]" />
+              </div>
+            </div>
+          </div>
+
           <div>
-            <label for="custNote" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Nota o ref. Pago Móvil (opcional)</label>
-            <input id="custNote" type="text" placeholder="Ej: Pote extra / Ref. 1234" class="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#D62828]" />
+            <label for="custNote" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Nota (opcional)</label>
+            <input id="custNote" type="text" maxlength="160" placeholder="Ej: sin picante / entregar en portería" class="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#D62828]" />
           </div>
 
           <!-- Totals -->
@@ -789,6 +821,7 @@
                 <span class="block text-[11px] font-bold text-[#F77F00]">${formatBs(order.totalUsd)}</span>
               </div>
             </div>
+            ${order.payment ? `<p class="text-[11px] font-bold text-[#2D6A4F] pt-1">Pago: ${order.payment.status === 'reportado' ? 'reportado por verificar' : 'pendiente'} · ${order.payment.method}${order.payment.reference ? ' · Ref. ' + order.payment.reference : ''}${order.payment.amount ? ' · ' + (order.payment.currency === 'Bs' ? 'Bs ' : '$') + Number(order.payment.amount).toLocaleString('es-VE') : ''}</p>` : ''}
             ${order.note ? `<p class="text-[11px] text-[#2C1816]/75 italic pt-1">Nota: ${order.note}</p>` : ''}
           </div>
         </div>
@@ -850,7 +883,8 @@
               rawStatus: rawStatus,
               createdAt: p.createdAt || p.fecha || (state.orders[val] && state.orders[val].createdAt) || '',
               items: Array.isArray(p.items) ? p.items : (state.orders[val] ? state.orders[val].items : []),
-              totalUsd: Number(p.totalUsd ?? p.total ?? (state.orders[val] ? state.orders[val].totalUsd : 0)) || 0
+              totalUsd: Number(p.totalUsd ?? p.total ?? (state.orders[val] ? state.orders[val].totalUsd : 0)) || 0,
+              payment: p.payment || (p.paymentStatus ? { method: p.paymentMethod || '', status: p.paymentStatus } : (state.orders[val] ? state.orders[val].payment : undefined))
             };
             state.currentOrderCode = codeKey;
             const nowStr = new Date().toLocaleTimeString('es-VE', { hour: 'numeric', minute: '2-digit' });
@@ -927,6 +961,26 @@
         });
       });
 
+      function updatePaymentFields() {
+        const method = document.getElementById('paymentMethod').value;
+        const fields = document.getElementById('paymentFields');
+        const bankWrap = document.getElementById('paymentBankWrap');
+        const phoneWrap = document.getElementById('paymentPhoneWrap');
+        const amountLabel = document.getElementById('paymentAmountLabel');
+        const isLater = method === 'Pagar al entregar';
+        const isCash = method === 'Efectivo USD';
+        fields.classList.toggle('hidden', isLater);
+        bankWrap.classList.toggle('hidden', isCash || method === 'Zelle');
+        phoneWrap.classList.toggle('hidden', isCash || method === 'Zelle');
+        amountLabel.textContent = method === 'Pago Móvil' ? 'Monto pagado (Bs) *' : 'Monto pagado (USD) *';
+        document.getElementById('paymentReference').required = !isLater && !isCash;
+        document.getElementById('paymentAmount').required = !isLater;
+        document.getElementById('paymentBank').required = method === 'Pago Móvil' || method === 'Mixto';
+        document.getElementById('paymentPhone').required = method === 'Pago Móvil' || method === 'Mixto';
+      }
+      document.getElementById('paymentMethod').addEventListener('change', updatePaymentFields);
+      updatePaymentFields();
+
       document.getElementById('checkoutForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const { items, totalUsd } = getCartSummary();
@@ -936,7 +990,34 @@
         const phone = document.getElementById('custPhone').value.trim();
         const method = document.querySelector('input[name="deliveryMethod"]:checked').value;
         const zone = document.getElementById('deliveryZone').value.trim();
-        const note = document.getElementById('custNote').value.trim();
+        const userNote = document.getElementById('custNote').value.trim();
+        const paymentMethod = document.getElementById('paymentMethod').value;
+        const paymentReported = paymentMethod !== 'Pagar al entregar';
+        const paymentReference = document.getElementById('paymentReference').value.trim();
+        const paymentAmount = Number(document.getElementById('paymentAmount').value || 0);
+        const paymentBank = document.getElementById('paymentBank').value.trim();
+        const paymentPhone = document.getElementById('paymentPhone').value.trim();
+        const paymentCurrency = paymentMethod === 'Pago Móvil' ? 'Bs' : 'USD';
+        if (paymentReported && (!(paymentAmount > 0) ||
+            (paymentMethod !== 'Efectivo USD' && paymentReference.replace(/[^a-zA-Z0-9]/g, '').length < 4) ||
+            ((paymentMethod === 'Pago Móvil' || paymentMethod === 'Mixto') && (!paymentBank || paymentPhone.replace(/\D/g, '').length < 10)))) {
+          showToast('Completa referencia, monto, banco y teléfono del pago');
+          return;
+        }
+        const payment = {
+          method: paymentMethod,
+          reported: paymentReported,
+          status: paymentReported ? 'reportado' : 'pendiente',
+          reference: paymentReported ? paymentReference : '',
+          amount: paymentReported ? paymentAmount : 0,
+          currency: paymentCurrency,
+          bank: paymentReported ? paymentBank : '',
+          phone: paymentReported ? paymentPhone : ''
+        };
+        const paymentNote = paymentReported
+          ? `PAGO REPORTADO | Método: ${paymentMethod} | Ref: ${paymentReference || '-'} | Monto: ${paymentCurrency} ${paymentAmount} | Banco: ${paymentBank || '-'} | Teléfono emisor: ${paymentPhone || '-'}`
+          : `PAGO PENDIENTE | Método: ${paymentMethod}`;
+        const note = [paymentNote, userNote].filter(Boolean).join(' || ');
         const now = new Date();
         const timeStr = now.toLocaleTimeString('es-VE', { hour: 'numeric', minute: '2-digit' });
 
@@ -955,6 +1036,7 @@
               method,
               zone,
               note,
+              payment,
               items: payloadItems,
               totalUsd
             })
@@ -965,7 +1047,7 @@
               delete state.orders[code];
               code = data.code;
               state.orders[code] = {
-                code, customer: name, phone, method, zone, note,
+                code, customer: name, phone, method, zone, note: userNote, payment,
                 statusIndex: 0, createdAt: data.createdAt || createdAt,
                 items: payloadItems, totalUsd
               };
@@ -984,7 +1066,8 @@
           phone,
           method,
           zone,
-          note,
+          note: userNote,
+          payment,
           statusIndex: 0,
           createdAt,
           items: payloadItems,
@@ -1002,6 +1085,7 @@
         document.getElementById('confirmModal').classList.remove('hidden');
         e.target.reset();
         document.getElementById('deliveryZoneWrap').classList.add('hidden');
+        updatePaymentFields();
 
         if (typeof confetti === 'function') {
           confetti({
