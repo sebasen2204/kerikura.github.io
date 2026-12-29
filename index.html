@@ -317,6 +317,27 @@
             </div>
           </div>
 
+          <div class="rounded-2xl border border-[#F77F00]/40 bg-[#F77F00]/5 p-3.5 space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label for="deliveryDate" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Fecha de entrega *</label>
+                <input id="deliveryDate" type="date" required class="w-full px-3 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#F77F00]" />
+              </div>
+              <div>
+                <label for="deliveryTime" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Hora *</label>
+                <select id="deliveryTime" required class="w-full px-3 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#F77F00]">
+                  <option value="10:00 a. m.">10:00 a. m.</option>
+                  <option value="12:00 m.">12:00 m.</option>
+                  <option value="2:00 p. m.">2:00 p. m.</option>
+                  <option value="4:00 p. m." selected>4:00 p. m.</option>
+                  <option value="6:00 p. m.">6:00 p. m.</option>
+                  <option value="A coordinar">A coordinar</option>
+                </select>
+              </div>
+            </div>
+            <p id="cuposInfo" class="text-[11px] font-semibold text-[#2C1816]/75">Cupos de la tanda: elige fecha para ver disponibilidad.</p>
+          </div>
+
           <div>
             <label for="custNote" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Nota (opcional)</label>
             <input id="custNote" type="text" maxlength="160" placeholder="Ej: sin picante / entregar en portería" class="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF9F6] border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#D62828]" />
@@ -349,6 +370,10 @@
       <div id="confirmOrderCode" class="my-4 py-3 px-4 rounded-2xl bg-[#FFF8E7] border-2 border-dashed border-[#F77F00] font-display text-2xl font-bold tracking-widest text-[#2C1816]">
         KR-0000
       </div>
+      <a id="whatsappResumenBtn" href="#" target="_blank" rel="noopener" class="block w-full py-3 rounded-2xl bg-[#25D366] hover:bg-[#1eb856] text-white text-sm font-extrabold active:scale-95 transition mb-2">
+        Enviar resumen por WhatsApp
+      </a>
+      <p class="text-[11px] text-[#2C1816]/70 mb-3">Se abre tu WhatsApp con el pedido ya escrito; tú tocas enviar y le llega a Sebastián.</p>
       <button id="goToOrderBtn" type="button" class="w-full py-3 rounded-2xl bg-[#2D6A4F] hover:bg-[#23543e] text-white text-sm font-extrabold active:scale-95 transition">
         Ver estado de mi pedido
       </button>
@@ -364,6 +389,49 @@
     function pagoMovilText(totalUsd) {
       const bs = Math.ceil((Number(totalUsd)||0) * RATE_BS / 50) * 50;
       return `Pago Móvil Ke Rikura\nBanco: ${PAGO_MOVIL_KE_RIKURA.banco}\nTeléfono: ${PAGO_MOVIL_KE_RIKURA.telefono}\nCédula/RIF: ${PAGO_MOVIL_KE_RIKURA.cedula}\nMonto: Bs. ${bs.toLocaleString('es-VE')}`;
+    }
+    const WHATSAPP_KE_RIKURA = '584142108286';
+    function whatsappResumenUrl(order) {
+      const bs = Math.ceil((Number(order.totalUsd)||0) * RATE_BS / 50) * 50;
+      const lineas = (order.items||[]).map(it => `- ${it.qty} x ${it.name} ($${(it.priceUsd*it.qty).toFixed(2)})`).join('\n');
+      const pago = order.payment && order.payment.status === 'reportado'
+        ? `Pago reportado: ${order.payment.method}` : 'Pago: al entregar';
+      const msg = `Hola Sebastián, soy ${order.customer}. Hice un pedido en la app Ke Rikura.\n` +
+        `Código: ${order.code}\n${lineas}\nTotal: $${Number(order.totalUsd).toFixed(2)} (Bs. ${bs.toLocaleString('es-VE')})\n` +
+        `Entrega: ${order.deliveryDate||''} ${order.deliveryTime||''} · ${order.method}${order.zone ? ' · ' + order.zone : ''}\n${pago}`;
+      return 'https://wa.me/' + WHATSAPP_KE_RIKURA + '?text=' + encodeURIComponent(msg);
+    }
+    function fechaISOlocal(d) {
+      return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    }
+    function initDeliveryDate() {
+      const input = document.getElementById('deliveryDate');
+      if (!input) return;
+      const hoy = new Date();
+      input.min = fechaISOlocal(hoy);
+      input.max = fechaISOlocal(new Date(Date.now() + 14*86400000));
+      if (!input.value) input.value = fechaISOlocal(new Date(Date.now() + 86400000));
+    }
+    async function consultarCupos() {
+      const info = document.getElementById('cuposInfo');
+      const fecha = document.getElementById('deliveryDate').value;
+      if (!info || !fecha) return;
+      info.textContent = 'Revisando cupos de la tanda...';
+      try {
+        const r = await fetch(APPS_SCRIPT_URL, { method:'POST',
+          headers:{'Content-Type':'text/plain;charset=utf-8'},
+          body: JSON.stringify({ action:'cupos', deliveryDate: fecha }) });
+        const data = await r.json();
+        if (!data || !data.ok) { info.textContent = (data && data.error) || 'No pudimos revisar cupos; tu pedido entra por encargo a confirmar.'; return; }
+        const nombres = { chispitas:'Chispitas', craqueladas:'Craqueladas', rellenas:'Grandes Rellenas', roles:'Roles', red_velvet:'Red Velvet' };
+        const partes = Object.keys(nombres).map(k => data.porEncargo[k]
+          ? nombres[k] + ': por encargo'
+          : nombres[k] + ': quedan ' + data.disponible[k]);
+        info.textContent = 'Cupos para ' + fecha + ' — ' + partes.join(' · ') +
+          '. «Por encargo» = Sebastián confirma la tanda al recibir tu pedido.';
+      } catch (_) {
+        info.textContent = 'Sin conexión para revisar cupos; tu pedido entra por encargo a confirmar.';
+      }
     }
     function copyText(text,msg) {
       const done=()=>showToast(msg||'Copiado');
@@ -864,7 +932,9 @@
     }
 
     function openCart() {
+      initDeliveryDate();
       renderCartUI();
+      consultarCupos();
       document.getElementById('cartModal').classList.remove('hidden');
       lucide.createIcons();
     }
@@ -1179,6 +1249,7 @@
       document.getElementById('tabOrderBtn').addEventListener('click', () => switchTab('order'));
       document.getElementById('tabSellosBtn').addEventListener('click', () => switchTab('sellos'));
       document.getElementById('sellosBtn').addEventListener('click', revisarSellos);
+      document.getElementById('deliveryDate').addEventListener('change', consultarCupos);
       document.getElementById('headerCartBtn').addEventListener('click', openCart);
       document.getElementById('floatingCartBtn').addEventListener('click', openCart);
       document.getElementById('closeCartBtn').addEventListener('click', closeCart);
@@ -1239,6 +1310,9 @@
         const method = document.querySelector('input[name="deliveryMethod"]:checked').value;
         const zone = document.getElementById('deliveryZone').value.trim();
         const userNote = document.getElementById('custNote').value.trim();
+        const deliveryDate = document.getElementById('deliveryDate').value;
+        const deliveryTime = document.getElementById('deliveryTime').value;
+        if (!deliveryDate) { showToast('Elige la fecha de entrega'); return; }
         const paymentMethod = document.getElementById('paymentMethod').value;
         const paymentReported = paymentMethod !== 'Pagar al entregar';
         const paymentReference = document.getElementById('paymentReference').value.trim();
@@ -1285,23 +1359,29 @@
               zone,
               note,
               payment,
+              deliveryDate,
+              deliveryTime,
               items: payloadItems,
               totalUsd
             })
           })
           .then(r => r.json())
           .then(data => {
+            if (data && !data.ok && data.error) { showToast(data.error); consultarCupos(); return; }
             if (data && data.ok && data.code) {
               delete state.orders[code];
               code = data.code;
               state.orders[code] = {
                 code, customer: name, phone, method, zone, note: userNote, payment,
+                deliveryDate: data.deliveryDate || deliveryDate,
+                deliveryTime: data.deliveryTime || deliveryTime,
                 statusIndex: 0, createdAt: data.createdAt || createdAt,
                 items: payloadItems, totalUsd
               };
               state.currentOrderCode = code;
               saveState();
               document.getElementById('confirmOrderCode').textContent = code;
+              document.getElementById('whatsappResumenBtn').href = whatsappResumenUrl(state.orders[code]);
               if (state.activeTab === 'order') renderOrderTracking();
             }
           })
@@ -1316,6 +1396,8 @@
           zone,
           note: userNote,
           payment,
+          deliveryDate,
+          deliveryTime,
           statusIndex: 0,
           createdAt,
           items: payloadItems,
@@ -1331,6 +1413,7 @@
         updateFloatingBar();
 
         document.getElementById('confirmOrderCode').textContent = code;
+        document.getElementById('whatsappResumenBtn').href = whatsappResumenUrl(state.orders[code]);
         document.getElementById('confirmModal').classList.remove('hidden');
         e.target.reset();
         document.getElementById('deliveryZoneWrap').classList.add('hidden');
