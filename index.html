@@ -10,12 +10,12 @@
   <meta name="theme-color" content="#D62828" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta name="kerikura-version" content="2026-12-29-sellos2" />
+  <meta name="kerikura-version" content="2026-12-31-captura-checkout" />
   <script>
     // Auto-actualización: si el iPad/teléfono tiene una versión vieja en caché,
     // detecta la nueva y recarga una sola vez con ?v= para saltar la caché.
     (function(){try{
-      var V='2026-12-29-sellos2';
+      var V='2026-12-31-captura-checkout';
       if(sessionStorage.getItem('kr_v_checked')===V) return;
       fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}).then(function(r){return r.text();}).then(function(t){
         var m=t.match(/name="kerikura-version" content="([^"]+)"/);
@@ -329,6 +329,12 @@
               <div id="paymentPhoneWrap">
                 <label for="paymentPhone" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Teléfono emisor *</label>
                 <input id="paymentPhone" type="tel" maxlength="16" placeholder="Ej: 0414-0000000" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#2C1816]/15 text-sm focus:outline-none focus:ring-2 focus:ring-[#2D6A4F]" />
+              </div>
+              <div class="sm:col-span-2">
+                <label for="paymentProof" class="block text-[11px] font-bold text-[#2C1816]/80 mb-1">Captura del comprobante (opcional)</label>
+                <input id="paymentProof" type="file" accept="image/jpeg,image/png,image/webp" class="w-full text-xs bg-white border border-dashed border-[#2D6A4F]/40 rounded-xl px-3 py-2.5" />
+                <p class="text-[10px] text-[#2C1816]/60 mt-1">Se reduce antes de enviar y queda privada para verificación. No subas claves ni datos de tarjeta.</p>
+                <img id="paymentProofPreview" class="hidden mt-2 max-h-36 rounded-xl border" alt="Vista previa del comprobante" />
               </div>
             </div>
           </div>
@@ -1349,7 +1355,15 @@
       if(copyPmBtn)copyPmBtn.addEventListener('click',()=>copyText(pagoMovilText(getCartSummary().totalUsd),'Datos de Pago Móvil copiados'));
       updatePaymentFields();
 
-      document.getElementById('checkoutForm').addEventListener('submit', (e) => {
+      const checkoutProofEl=document.getElementById('paymentProof');
+      if(checkoutProofEl)checkoutProofEl.addEventListener('change',async()=>{
+        const preview=document.getElementById('paymentProofPreview');
+        const f=checkoutProofEl.files&&checkoutProofEl.files[0];
+        if(!f){preview.classList.add('hidden');return;}
+        try{const pr=await compressProof(f);preview.src=pr.dataUrl;preview.classList.remove('hidden');}
+        catch(err){checkoutProofEl.value='';preview.classList.add('hidden');showToast(err.message);}
+      });
+      document.getElementById('checkoutForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const { items, totalUsd } = getCartSummary();
         if (items.length === 0) return;
@@ -1374,6 +1388,11 @@
             ((paymentMethod === 'Pago Móvil' || paymentMethod === 'Mixto') && (!paymentBank || paymentPhone.replace(/\D/g, '').length < 10)))) {
           showToast('Completa referencia, monto, banco y teléfono del pago');
           return;
+        }
+        let proof=null;
+        if(paymentReported){
+          try{ proof=await compressProof(document.getElementById('paymentProof').files&&document.getElementById('paymentProof').files[0]); }
+          catch(err){ showToast(err.message||'No se pudo leer la captura'); return; }
         }
         const payment = {
           method: paymentMethod,
@@ -1432,6 +1451,20 @@
               document.getElementById('confirmOrderCode').textContent = code;
               document.getElementById('whatsappResumenBtn').href = whatsappResumenUrl(state.orders[code]);
               if (state.activeTab === 'order') renderOrderTracking();
+              if (paymentReported && proof) {
+                fetch(APPS_SCRIPT_URL, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                  body: JSON.stringify({ action: 'reportar_pago', code, phone, payment, proof })
+                }).then(r => r.json()).then(pr => {
+                  if (pr && pr.ok && pr.proofUploaded) {
+                    if (state.orders[code]) { state.orders[code].payment = { ...payment, proofUploaded: true }; saveState(); }
+                    showToast('Captura del comprobante guardada');
+                  } else {
+                    showToast('Pedido creado, pero la captura no se guardó: súbela desde el seguimiento del pedido');
+                  }
+                }).catch(() => showToast('Pedido creado, pero la captura no se guardó: súbela desde el seguimiento del pedido'));
+              }
             }
           })
           .catch(() => showToast('Guardado localmente (sin conexión con Sheets)'));
